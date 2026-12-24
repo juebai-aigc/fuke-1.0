@@ -117,10 +117,17 @@ def build_draft(analysis: dict, *, use_vision: bool = False) -> dict:
         shots.append({**shot, 'keyframes': keys['shots'][shot_id], 'observations': observations,
                       'status': 'needs_review' if pending else 'draft',
                       'pending_dimensions': pending, 'vision_error': issue})
+    motion = analysis.get('motion')
+    if motion is not None:
+        for shot in shots:
+            shot['motion'] = motion['shots'][shot['id']]
     return {
+        'motion_metadata': {key: value for key, value in motion.items() if key != 'shots'} if motion else None,
         'status': 'needs_review' if not shots or any(s['status'] == 'needs_review' for s in shots) else 'draft',
         'source': analysis['video'], 'keyframes_directory': str(directory),
         'vision_model': settings[1] if settings else None, 'dimensions': DIMENSIONS,
-        'limitations': '仅使用镜头首、中、尾静帧；动作、运镜、声音及创作意图本轮未分析。空项不代表原片不存在该内容。',
+        'limitations': ('语义观察仅使用镜头首、中、尾静帧；空项不代表原片不存在该内容。'
+                        '逐帧整体画面运动不等于真实运镜；人物动作、声音及创作意图仍未分析。'
+                        if motion else '仅使用镜头首、中、尾静帧；动作、运镜、声音及创作意图本轮未分析。空项不代表原片不存在该内容。'),
         'shots': shots,
     }

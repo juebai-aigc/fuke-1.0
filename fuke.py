@@ -16,14 +16,15 @@ def main() -> int:
     parser.add_argument('--frames-dir', type=Path, metavar='目录', help='将各镜头的首、中、尾帧导出为 PNG；目录必须不存在')
     parser.add_argument('--shots-from', type=Path, metavar='JSON', help='对白排程使用视频分析的镜头时间轴')
     parser.add_argument('--draft-from', type=Path, metavar='JSON', help='从含关键帧清单的分析 JSON 生成逐镜头拆解初稿')
+    parser.add_argument('--motion', action='store_true', help='使用 OpenCV 分析每个镜头内的逐帧画面运动')
     parser.add_argument('--vision', action='store_true', help='允许将关键帧发送到配置的视觉接口，仅用于初稿')
     args = parser.parse_args()
     if sum(value is not None for value in (args.input, args.analyze_video, args.draft_from)) != 1:
         parser.error('请选择对白规划 JSON、--analyze-video 或 --draft-from，且只能选一项')
     if args.input is None and args.shots_from is not None:
         parser.error('--shots-from 只用于对白排程')
-    if args.analyze_video is None and (args.threshold is not None or args.frames_dir is not None):
-        parser.error('--threshold 和 --frames-dir 只用于视频分析')
+    if args.analyze_video is None and (args.threshold is not None or args.frames_dir is not None or args.motion):
+        parser.error('--threshold、--frames-dir 和 --motion 只用于视频分析')
     if args.input is not None and args.output is not None:
         parser.error('--output 只用于视频分析或初稿')
     if args.draft_from is None and args.vision:
@@ -37,7 +38,7 @@ def main() -> int:
                 result = build_draft(analysis, use_vision=args.vision)
             else:
                 result = analyze_video(args.analyze_video, 10.0 if args.threshold is None else args.threshold,
-                                       frames_dir=args.frames_dir)
+                                       frames_dir=args.frames_dir, motion=args.motion)
             if args.output is None:
                 print(json.dumps(result, ensure_ascii=True, indent=2))
             else:

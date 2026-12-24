@@ -15,7 +15,8 @@ def _run(command: list[str], *, cwd: Path | None = None) -> str:
     return result.stdout
 
 
-def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | None = None) -> dict:
+def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | None = None,
+                  motion: bool = False) -> dict:
     if not math.isfinite(threshold) or not 0 < threshold <= 100:
         raise ValueError('切镜阈值必须大于 0 且不超过 100')
     path = path.resolve(strict=True)
@@ -74,6 +75,10 @@ def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | Non
         'cuts': [{'frame': i, 'pts': ticks[i], 'time_ms': ms[i]} for i in boundaries[1:-1]],
         'shots': shots,
     }
+    if motion:
+        from motion import analyze_motion
+
+        result['motion'] = analyze_motion(path, ticks, time_base, boundaries, shots)
     if frames_dir is not None:
         frames_dir = frames_dir.resolve()
         if frames_dir.exists():
