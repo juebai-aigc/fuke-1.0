@@ -121,7 +121,12 @@ def build_draft(analysis: dict, *, use_vision: bool = False) -> dict:
     if motion is not None:
         for shot in shots:
             shot['motion'] = motion['shots'][shot['id']]
+    subjects = analysis.get('subject_tracks')
+    if subjects is not None:
+        for shot in shots:
+            shot['subject_tracks'] = subjects['shots'][shot['id']]
     return {
+        'subject_tracks_metadata': {key: value for key, value in subjects.items() if key != 'shots'} if subjects else None,
         'motion_metadata': {key: value for key, value in motion.items() if key != 'shots'} if motion else None,
         'status': 'needs_review' if not shots or any(s['status'] == 'needs_review' for s in shots) else 'draft',
         'source': analysis['video'], 'keyframes_directory': str(directory),

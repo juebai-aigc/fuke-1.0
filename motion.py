@@ -2,7 +2,7 @@ import subprocess
 from tempfile import TemporaryFile
 
 
-def analyze_motion(path, ticks, time_base, boundaries, shots):
+def analyze_motion(path, ticks, time_base, boundaries, shots, *, motion=True, tracks=None):
     try:
         import cv2
         import numpy as np
@@ -32,11 +32,14 @@ def analyze_motion(path, ticks, time_base, boundaries, shots):
                     previous = None
                 entry = {'frame': index, 'pts': tick,
                          'time_ms': round((tick - ticks[0]) * time_base * 1000)}
-                if previous is None:
-                    entry['status'] = 'shot_start'
-                else:
-                    entry.update(_estimate(previous, current, cv2, np))
-                records[shots[shot_index]['id']].append(entry)
+                if tracks is not None:
+                    tracks.step(current, entry, previous is None, cv2)
+                if motion:
+                    if previous is None:
+                        entry['status'] = 'shot_start'
+                    else:
+                        entry.update(_estimate(previous, current, cv2, np))
+                    records[shots[shot_index]['id']].append(entry)
                 previous = current
             if decoder.stdout.read(1):
                 raise ValueError('实际解码帧数多于视频时间轴')

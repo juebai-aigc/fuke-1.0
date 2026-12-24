@@ -16,6 +16,7 @@ def main() -> int:
     parser.add_argument('--frames-dir', type=Path, metavar='目录', help='将各镜头的首、中、尾帧导出为 PNG；目录必须不存在')
     parser.add_argument('--shots-from', type=Path, metavar='JSON', help='对白排程使用视频分析的镜头时间轴')
     parser.add_argument('--draft-from', type=Path, metavar='JSON', help='从含关键帧清单的分析 JSON 生成逐镜头拆解初稿')
+    parser.add_argument('--subjects', type=Path, metavar='JSON', help='按标注跟踪主体；数组内每项含 shot_id、id、frame 和归一化 bbox [x,y,w,h]')
     parser.add_argument('--motion', action='store_true', help='使用 OpenCV 分析每个镜头内的逐帧画面运动')
     parser.add_argument('--vision', action='store_true', help='允许将关键帧发送到配置的视觉接口，仅用于初稿')
     args = parser.parse_args()
@@ -23,8 +24,8 @@ def main() -> int:
         parser.error('请选择对白规划 JSON、--analyze-video 或 --draft-from，且只能选一项')
     if args.input is None and args.shots_from is not None:
         parser.error('--shots-from 只用于对白排程')
-    if args.analyze_video is None and (args.threshold is not None or args.frames_dir is not None or args.motion):
-        parser.error('--threshold、--frames-dir 和 --motion 只用于视频分析')
+    if args.analyze_video is None and (args.threshold is not None or args.frames_dir is not None or args.motion or args.subjects is not None):
+        parser.error('--threshold、--frames-dir、--motion 和 --subjects 只用于视频分析')
     if args.input is not None and args.output is not None:
         parser.error('--output 只用于视频分析或初稿')
     if args.draft_from is None and args.vision:
@@ -37,8 +38,13 @@ def main() -> int:
                 analysis = json.loads(args.draft_from.read_text(encoding='utf-8-sig'))
                 result = build_draft(analysis, use_vision=args.vision)
             else:
+                seeds = None
+                if args.subjects is not None:
+                    seeds = json.loads(args.subjects.read_text(encoding='utf-8-sig'))
+                    if not isinstance(seeds, list):
+                        raise ValueError('主体标注必须是 JSON 数组')
                 result = analyze_video(args.analyze_video, 10.0 if args.threshold is None else args.threshold,
-                                       frames_dir=args.frames_dir, motion=args.motion)
+                                       frames_dir=args.frames_dir, motion=args.motion, subject_seeds=seeds)
             if args.output is None:
                 print(json.dumps(result, ensure_ascii=True, indent=2))
             else:
