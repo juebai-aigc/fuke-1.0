@@ -20,3 +20,5 @@ analysis.json
 draft.json
 .env
 *.local.json
+config.json
+*.local.json

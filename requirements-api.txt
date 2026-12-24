@@ -1,0 +1,4 @@
+# Sklii API Provider 依赖
+# 用于 API 调用功能
+
+requests>=2.31.0

@@ -53,8 +53,10 @@ class SubjectTracks:
                     state[1] = None
             track['samples'].append(sample)
         for track, box in self.starts.get(stamp['frame'], []):
-            x, y = math.floor(box[0]*width), math.floor(box[1]*height)
-            right, bottom = math.ceil((box[0]+box[2])*width), math.ceil((box[1]+box[3])*height)
+            # 消除归一化坐标换算在整数边界处的浮点尾差，避免静止框被多取一列或一行。
+            x, y = math.floor(round(box[0] * width, 10)), math.floor(round(box[1] * height, 10))
+            right = math.ceil(round((box[0] + box[2]) * width, 10))
+            bottom = math.ceil(round((box[1] + box[3]) * height, 10))
             template = image[y:bottom, x:right].copy()
             if min(template.shape) < 6 or template.std() < 5:
                 template = None

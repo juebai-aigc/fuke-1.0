@@ -1,3 +1,4 @@
+import base64
 import json
 import math
 import re
@@ -17,7 +18,8 @@ def _run(command: list[str], *, cwd: Path | None = None) -> str:
 
 def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | None = None,
                   motion: bool = False, subject_seeds: list | None = None,
-                  auto_subjects: bool = False) -> dict:
+                  auto_subjects: bool = False, identity_links: list | None = None,
+                  relations: bool = False, visual_check: bool = False) -> dict:
     if not math.isfinite(threshold) or not 0 < threshold <= 100:
         raise ValueError('切镜阈值必须大于 0 且不超过 100')
     path = path.resolve(strict=True)
@@ -76,6 +78,18 @@ def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | Non
         'cuts': [{'frame': i, 'pts': ticks[i], 'time_ms': ms[i]} for i in boundaries[1:-1]],
         'shots': shots,
     }
+    if visual_check:
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-nostdin', '-protocol_whitelist', 'file',
+                              '-i', str(path), '-map', '0:V:0', '-an', '-sn', '-dn', '-vf', 'scale=16:9:flags=area',
+                              '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                             capture_output=True, check=False)
+        size = 16 * 9 * 3
+        if raw.returncode or len(raw.stdout) != size * len(ticks):
+            raise ValueError('验收缩略帧与视频时间轴不一致')
+        result['visual_check'] = [
+            {'time_ms': round((tick - ticks[0]) * time_base * 1000),
+             'rgb': base64.b64encode(raw.stdout[i*size:(i+1)*size]).decode('ascii')}
+            for i, tick in enumerate(ticks)]
     if motion or subject_seeds is not None or auto_subjects:
         from motion import analyze_motion
         from subjects import SubjectTracks
@@ -96,6 +110,14 @@ def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | Non
             result['subject_tracks'] = tracks.result()
         if detector is not None:
             result['subject_tracks'] = detector.result()
+    if identity_links is not None:
+        from identity import build_identity_profiles
+
+        result['identity_profiles'] = build_identity_profiles(result, identity_links)
+    if relations:
+        from relations import build_relations
+
+        result['relations'] = build_relations(result)
     if frames_dir is not None:
         frames_dir = frames_dir.resolve()
         if frames_dir.exists():

@@ -1,5 +1,8 @@
+import math
 import subprocess
 from tempfile import TemporaryFile
+
+from identity import index_tracks, visible_samples
 
 
 def analyze_motion(path, ticks, time_base, boundaries, shots, *, motion=True, tracks=None, detector=None):
@@ -88,3 +91,54 @@ def _estimate(previous, current, cv2, np):
         'track_count': len(source), 'inlier_ratio': round(ratio, 3),
         'median_residual_px': round(float(np.median(residuals)), 3),
     }
+
+
+def motion_index(entries, bounds):
+    records = {}
+    for entry in entries:
+        frame = entry['frame']
+        if type(frame) is not int or not bounds[0] <= frame < bounds[1] or frame in records:
+            raise ValueError('画面运动记录的帧编号重复或越界')
+        if entry['status'] == 'estimated':
+            values = [entry[k] for k in ('center_dx', 'center_dy', 'rotation_deg', 'scale')]
+            if any(type(v) not in (float, int) or not math.isfinite(v) for v in values) or entry['scale'] <= 0:
+                raise ValueError('画面运动参数无效')
+        records[frame] = entry
+    return records
+
+
+def build_subject_motion(analysis):
+    ranges, tracks = index_tracks(analysis)
+    motion = analysis['motion']
+    width, height = motion['analysis_size']
+    if any(type(v) is not int or v <= 0 for v in (width, height)):
+        raise ValueError('运动分析画布尺寸无效')
+    records = {sid: motion_index(motion['shots'][sid], bounds) for sid, bounds in ranges.items()}
+    shots = {sid: [] for sid in ranges}
+    for (sid, tid), track in tracks.items():
+        samples = []
+        previous = None
+        for sample in visible_samples(track['samples'], *ranges[sid]):
+            frame = sample['frame']
+            if previous is not None and frame <= previous:
+                raise ValueError('主体运动轨道帧重复或乱序')
+            x, y, w, h = sample['bbox']
+            # 画面位移相对于画布中心，旋转和缩放也必须在相同坐标系中计算。
+            cx, cy = (x + w / 2 - 0.5) * width, (y + h / 2 - 0.5) * height
+            transform = records[sid].get(frame, {})
+            if previous is None or previous + 1 != frame:
+                item = {'status': 'needs_review', 'reason': '轨道起点或缺少连续可见帧'}
+            elif transform.get('status') != 'estimated':
+                item = {'status': 'needs_review', 'reason': '整体画面运动不可靠'}
+            else:
+                angle = math.radians(transform['rotation_deg'])
+                a, b = transform['scale'] * math.cos(angle), transform['scale'] * math.sin(angle)
+                dx = cx - (a * px - b * py + transform['center_dx'])
+                dy = cy - (b * px + a * py + transform['center_dy'])
+                item = {'status': 'estimated', 'residual_dx': round(dx, 4), 'residual_dy': round(dy, 4)}
+            samples.append(dict(item, frame=frame))
+            previous, px, py = frame, cx, cy
+        shots[sid].append({'track_id': tid, 'samples': samples})
+    return {'method': 'center_similarity_residual', 'analysis_size': [width, height],
+            'limitations': '仅计算连续可见帧上主体中心相对整体画面的残余位移（画布像素），不代表真实相机轨迹或骨骼动作。',
+            'shots': shots}
