@@ -3,16 +3,44 @@ import json
 from pathlib import Path
 
 from timeline import Phrase, Shot, plan_dialogue
+from video import analyze_video
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='在锁定的镜头时间轴内规划对白')
-    parser.add_argument('input', type=Path, help='UTF-8 JSON，含 shots、start_shot、speaker、phrases；可选 spill_shots、start_ms、end_ms')
+    parser = argparse.ArgumentParser(description='分析本地参考视频，或在锁定的镜头时间轴内规划对白')
+    parser.add_argument('input', nargs='?', type=Path, help='对白规划 JSON')
+    parser.add_argument('--analyze-video', type=Path, metavar='视频', help='读取本地视频并检测镜头切点')
+    parser.add_argument('--threshold', type=float, metavar='数值', help='切镜阈值，默认 10；越低越灵敏')
+    parser.add_argument('--output', type=Path, metavar='JSON', help='将视频分析写入 UTF-8 JSON，不覆盖现有文件')
+    parser.add_argument('--shots-from', type=Path, metavar='JSON', help='对白排程使用视频分析的镜头时间轴')
     args = parser.parse_args()
+    if (args.input is None) == (args.analyze_video is None):
+        parser.error('请选择对白规划 JSON 或 --analyze-video，两者不能同时使用')
+    if args.analyze_video is not None and args.shots_from is not None:
+        parser.error('--shots-from 只用于对白排程')
+    if args.input is not None and (args.threshold is not None or args.output is not None):
+        parser.error('--threshold 和 --output 只用于视频分析')
     try:
+        if args.analyze_video is not None:
+            result = analyze_video(args.analyze_video, 10.0 if args.threshold is None else args.threshold)
+            if args.output is None:
+                print(json.dumps(result, ensure_ascii=True, indent=2))
+            else:
+                with args.output.open('x', encoding='utf-8') as output:
+                    json.dump(result, output, ensure_ascii=False, indent=2)
+                    output.write('\n')
+            return 0
         data = json.loads(args.input.read_text(encoding='utf-8-sig'))
+        shots = data['shots'] if args.shots_from is None else json.loads(
+            args.shots_from.read_text(encoding='utf-8-sig')
+        )['shots']
+        speakers = data.get('shot_speakers', {})
+        known_ids = {shot['id'] for shot in shots}
+        if set(speakers) - known_ids:
+            raise ValueError('shot_speakers 包含不存在的镜头编号')
         result = plan_dialogue(
-            [Shot(**shot) for shot in data['shots']],
+            [Shot(**(shot | {'speakers': speakers[shot['id']]} if shot['id'] in speakers else shot))
+             for shot in shots],
             data['start_shot'],
             data['speaker'],
             [Phrase(**phrase) for phrase in data['phrases']],
