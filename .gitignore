@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.python-version
+
+# 参考视频与导出素材不入库
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.m4v
+/参考帧/
+/*参考帧/
+/分析输出/
+
+# 本地分析结果与密钥
+analysis.json
+draft.json
+.env
+*.local.json

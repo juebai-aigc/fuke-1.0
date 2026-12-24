@@ -1,5 +1,8 @@
 import argparse
 import json
+import platform
+import shutil
+import sys
 from pathlib import Path
 
 from draft import build_draft
@@ -7,9 +10,31 @@ from timeline import Phrase, Shot, plan_dialogue
 from video import analyze_video
 
 
+def check_env() -> int:
+    """换机器后确认依赖是否齐全，不读取任何素材。"""
+    report = {'python': sys.version.split()[0], 'platform': platform.platform(), 'checks': {}}
+    ok = True
+    for name in ('ffmpeg', 'ffprobe'):
+        found = shutil.which(name)
+        report['checks'][name] = {'ok': bool(found), 'path': found}
+        ok = ok and bool(found)
+    for module in ('cv2', 'numpy'):
+        try:
+            imported = __import__(module)
+            report['checks'][module] = {'ok': True, 'version': getattr(imported, '__version__', '未知')}
+        except ImportError:
+            report['checks'][module] = {'ok': False, 'version': None}
+            ok = False
+    report['required'] = 'ffmpeg、ffprobe；动态分析、主体轨道与自动检测额外需要 cv2、numpy'
+    report['status'] = 'ready' if ok else 'missing_dependency'
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if ok else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='分析本地参考视频，或在锁定的镜头时间轴内规划对白')
     parser.add_argument('input', nargs='?', type=Path, help='对白规划 JSON')
+    parser.add_argument('--check-env', action='store_true', help='检查本机依赖，不读取素材')
     parser.add_argument('--analyze-video', type=Path, metavar='视频', help='读取本地视频并检测镜头切点')
     parser.add_argument('--threshold', type=float, metavar='数值', help='切镜阈值，默认 10；越低越灵敏')
     parser.add_argument('--output', type=Path, metavar='JSON', help='将视频分析写入 UTF-8 JSON，不覆盖现有文件')
@@ -21,6 +46,12 @@ def main() -> int:
     parser.add_argument('--motion', action='store_true', help='使用 OpenCV 分析每个镜头内的逐帧画面运动')
     parser.add_argument('--vision', action='store_true', help='允许将关键帧发送到配置的视觉接口，仅用于初稿')
     args = parser.parse_args()
+    if args.check_env:
+        extras = (args.input, args.analyze_video, args.draft_from, args.threshold, args.output,
+                  args.frames_dir, args.shots_from, args.subjects)
+        if any(value is not None for value in extras) or args.motion or args.auto_subjects or args.vision:
+            parser.error('--check-env 不能与其他参数同时使用')
+        return check_env()
     if sum(value is not None for value in (args.input, args.analyze_video, args.draft_from)) != 1:
         parser.error('请选择对白规划 JSON、--analyze-video 或 --draft-from，且只能选一项')
     if args.input is None and args.shots_from is not None:
