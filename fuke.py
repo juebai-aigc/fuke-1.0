@@ -12,17 +12,21 @@ def main() -> int:
     parser.add_argument('--analyze-video', type=Path, metavar='视频', help='读取本地视频并检测镜头切点')
     parser.add_argument('--threshold', type=float, metavar='数值', help='切镜阈值，默认 10；越低越灵敏')
     parser.add_argument('--output', type=Path, metavar='JSON', help='将视频分析写入 UTF-8 JSON，不覆盖现有文件')
+    parser.add_argument('--frames-dir', type=Path, metavar='目录', help='将各镜头的首、中、尾帧导出为 PNG；目录必须不存在')
     parser.add_argument('--shots-from', type=Path, metavar='JSON', help='对白排程使用视频分析的镜头时间轴')
     args = parser.parse_args()
     if (args.input is None) == (args.analyze_video is None):
         parser.error('请选择对白规划 JSON 或 --analyze-video，两者不能同时使用')
     if args.analyze_video is not None and args.shots_from is not None:
         parser.error('--shots-from 只用于对白排程')
-    if args.input is not None and (args.threshold is not None or args.output is not None):
-        parser.error('--threshold 和 --output 只用于视频分析')
+    if args.input is not None and any(value is not None for value in (args.threshold, args.output, args.frames_dir)):
+        parser.error('--threshold、--output 和 --frames-dir 只用于视频分析')
     try:
         if args.analyze_video is not None:
-            result = analyze_video(args.analyze_video, 10.0 if args.threshold is None else args.threshold)
+            if args.output is not None and args.output.exists():
+                raise FileExistsError(f'分析输出文件已存在：{args.output}')
+            result = analyze_video(args.analyze_video, 10.0 if args.threshold is None else args.threshold,
+                                   frames_dir=args.frames_dir)
             if args.output is None:
                 print(json.dumps(result, ensure_ascii=True, indent=2))
             else:

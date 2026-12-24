@@ -2,18 +2,20 @@ import json
 import math
 import re
 import subprocess
+from bisect import bisect_right
 from fractions import Fraction
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
-def _run(command: list[str]) -> str:
-    result = subprocess.run(command, capture_output=True, encoding='utf-8', errors='replace')
+def _run(command: list[str], *, cwd: Path | None = None) -> str:
+    result = subprocess.run(command, cwd=cwd, capture_output=True, encoding='utf-8', errors='replace')
     if result.returncode:
         raise ValueError(f'{command[0]} 执行失败：{result.stderr.strip()}')
     return result.stdout
 
 
-def analyze_video(path: Path, threshold: float = 10.0) -> dict:
+def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | None = None) -> dict:
     if not math.isfinite(threshold) or not 0 < threshold <= 100:
         raise ValueError('切镜阈值必须大于 0 且不超过 100')
     path = path.resolve(strict=True)
@@ -64,7 +66,7 @@ def analyze_video(path: Path, threshold: float = 10.0) -> dict:
         if ms[start] >= ms[end]:
             raise ValueError('相邻切点距离不足一毫秒，无法导入当前排程时间轴')
         shots.append({'id': f'shot_{index:03d}', 'start_ms': ms[start], 'end_ms': ms[end], 'speakers': []})
-    return {
+    result = {
         'video': {'path': str(path), 'width': stream['width'], 'height': stream['height'],
                   'duration_ms': ms[len(frames)], 'frame_count': len(frames),
                   'time_base': str(time_base), 'first_pts': ticks[0]},
@@ -72,3 +74,43 @@ def analyze_video(path: Path, threshold: float = 10.0) -> dict:
         'cuts': [{'frame': i, 'pts': ticks[i], 'time_ms': ms[i]} for i in boundaries[1:-1]],
         'shots': shots,
     }
+    if frames_dir is not None:
+        frames_dir = frames_dir.resolve()
+        if frames_dir.exists():
+            raise FileExistsError(f'关键帧输出目录已存在：{frames_dir}')
+        keyframes = {}
+        for shot, start, end in zip(shots, boundaries, boundaries[1:]):
+            midpoint = Fraction(positions[start] + positions[end], 2)
+            middle = bisect_right(ticks, midpoint, start, end) - 1
+            keyframes[shot['id']] = {
+                role: {'frame': i, 'pts': ticks[i],
+                       'time_ms': round((ticks[i] - ticks[0]) * time_base * 1000),
+                       'file': f'frame_{i:08d}.png'}
+                for role, i in [('first', start), ('middle', middle), ('last', end - 1)]
+            }
+        indexes = sorted({entry['frame'] for shot in keyframes.values() for entry in shot.values()})
+        _export_frames(path, frames_dir, indexes)
+        result['keyframes'] = {'directory': str(frames_dir), 'shots': keyframes}
+    return result
+
+
+def _export_frames(path: Path, directory: Path, indexes: list[int]) -> None:
+    with TemporaryDirectory(dir=directory.parent) as scratch:
+        staging = Path(scratch)
+        # 通过文件传给 FFmpeg，避免长片的帧选择表达式超出 Windows 命令行长度。
+        (staging / 'select.txt').write_text(
+            "select='" + '+'.join(f'eq(n,{i})' for i in indexes) + "'", encoding='ascii'
+        )
+        _run([
+            'ffmpeg', '-hide_banner', '-loglevel', 'error', '-xerror', '-nostdin',
+            '-protocol_whitelist', 'file', '-i', str(path), '-map', '0:V:0',
+            '-an', '-sn', '-dn', '-/filter:v', 'select.txt', '-fps_mode', 'passthrough',
+            '-frames:v', str(len(indexes)), '-c:v', 'png', '-start_number', '0',
+            '-f', 'image2', 'selected_%08d.png',
+        ], cwd=staging)
+        images = sorted(staging.glob('selected_*.png'))
+        if len(images) != len(indexes):
+            raise ValueError('导出的图片数量与选中的帧数不一致')
+        directory.mkdir()
+        for image, index in zip(images, indexes):
+            image.rename(directory / f'frame_{index:08d}.png')
