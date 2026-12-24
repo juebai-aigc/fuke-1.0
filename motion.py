@@ -2,7 +2,7 @@ import subprocess
 from tempfile import TemporaryFile
 
 
-def analyze_motion(path, ticks, time_base, boundaries, shots, *, motion=True, tracks=None):
+def analyze_motion(path, ticks, time_base, boundaries, shots, *, motion=True, tracks=None, detector=None):
     try:
         import cv2
         import numpy as np
@@ -32,6 +32,8 @@ def analyze_motion(path, ticks, time_base, boundaries, shots, *, motion=True, tr
                     previous = None
                 entry = {'frame': index, 'pts': tick,
                          'time_ms': round((tick - ticks[0]) * time_base * 1000)}
+                if detector is not None:
+                    detector.step(current, entry, previous is None, cv2, shots[shot_index]['id'])
                 if tracks is not None:
                     tracks.step(current, entry, previous is None, cv2)
                 if motion:

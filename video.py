@@ -16,7 +16,8 @@ def _run(command: list[str], *, cwd: Path | None = None) -> str:
 
 
 def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | None = None,
-                  motion: bool = False, subject_seeds: list | None = None) -> dict:
+                  motion: bool = False, subject_seeds: list | None = None,
+                  auto_subjects: bool = False) -> dict:
     if not math.isfinite(threshold) or not 0 < threshold <= 100:
         raise ValueError('切镜阈值必须大于 0 且不超过 100')
     path = path.resolve(strict=True)
@@ -75,16 +76,26 @@ def analyze_video(path: Path, threshold: float = 10.0, *, frames_dir: Path | Non
         'cuts': [{'frame': i, 'pts': ticks[i], 'time_ms': ms[i]} for i in boundaries[1:-1]],
         'shots': shots,
     }
-    if motion or subject_seeds is not None:
+    if motion or subject_seeds is not None or auto_subjects:
         from motion import analyze_motion
         from subjects import SubjectTracks
 
+        if subject_seeds is not None and auto_subjects:
+            raise ValueError('自动检测与人工标注不能同时使用')
         tracks = SubjectTracks(subject_seeds, boundaries, shots) if subject_seeds is not None else None
-        motion_result = analyze_motion(path, ticks, time_base, boundaries, shots, motion=motion, tracks=tracks)
+        detector = None
+        if auto_subjects:
+            from detect import AutoSubjects
+
+            detector = AutoSubjects(boundaries, shots)
+        motion_result = analyze_motion(path, ticks, time_base, boundaries, shots, motion=motion,
+                                       tracks=tracks, detector=detector)
         if motion:
             result['motion'] = motion_result
         if tracks is not None:
             result['subject_tracks'] = tracks.result()
+        if detector is not None:
+            result['subject_tracks'] = detector.result()
     if frames_dir is not None:
         frames_dir = frames_dir.resolve()
         if frames_dir.exists():
