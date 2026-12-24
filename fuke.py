@@ -2,6 +2,7 @@ import argparse
 import json
 from pathlib import Path
 
+from draft import build_draft
 from timeline import Phrase, Shot, plan_dialogue
 from video import analyze_video
 
@@ -14,19 +15,29 @@ def main() -> int:
     parser.add_argument('--output', type=Path, metavar='JSON', help='将视频分析写入 UTF-8 JSON，不覆盖现有文件')
     parser.add_argument('--frames-dir', type=Path, metavar='目录', help='将各镜头的首、中、尾帧导出为 PNG；目录必须不存在')
     parser.add_argument('--shots-from', type=Path, metavar='JSON', help='对白排程使用视频分析的镜头时间轴')
+    parser.add_argument('--draft-from', type=Path, metavar='JSON', help='从含关键帧清单的分析 JSON 生成逐镜头拆解初稿')
+    parser.add_argument('--vision', action='store_true', help='允许将关键帧发送到配置的视觉接口，仅用于初稿')
     args = parser.parse_args()
-    if (args.input is None) == (args.analyze_video is None):
-        parser.error('请选择对白规划 JSON 或 --analyze-video，两者不能同时使用')
-    if args.analyze_video is not None and args.shots_from is not None:
+    if sum(value is not None for value in (args.input, args.analyze_video, args.draft_from)) != 1:
+        parser.error('请选择对白规划 JSON、--analyze-video 或 --draft-from，且只能选一项')
+    if args.input is None and args.shots_from is not None:
         parser.error('--shots-from 只用于对白排程')
-    if args.input is not None and any(value is not None for value in (args.threshold, args.output, args.frames_dir)):
-        parser.error('--threshold、--output 和 --frames-dir 只用于视频分析')
+    if args.analyze_video is None and (args.threshold is not None or args.frames_dir is not None):
+        parser.error('--threshold 和 --frames-dir 只用于视频分析')
+    if args.input is not None and args.output is not None:
+        parser.error('--output 只用于视频分析或初稿')
+    if args.draft_from is None and args.vision:
+        parser.error('--vision 只用于初稿')
     try:
-        if args.analyze_video is not None:
+        if args.input is None:
             if args.output is not None and args.output.exists():
-                raise FileExistsError(f'分析输出文件已存在：{args.output}')
-            result = analyze_video(args.analyze_video, 10.0 if args.threshold is None else args.threshold,
-                                   frames_dir=args.frames_dir)
+                raise FileExistsError(f'输出文件已存在：{args.output}')
+            if args.draft_from is not None:
+                analysis = json.loads(args.draft_from.read_text(encoding='utf-8-sig'))
+                result = build_draft(analysis, use_vision=args.vision)
+            else:
+                result = analyze_video(args.analyze_video, 10.0 if args.threshold is None else args.threshold,
+                                       frames_dir=args.frames_dir)
             if args.output is None:
                 print(json.dumps(result, ensure_ascii=True, indent=2))
             else:
